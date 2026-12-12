@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+:root {
+  font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  color: #3d4438;
+  background: #f3efe3;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+button,
+select,
+a {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid #718271;
+  outline-offset: 3px;
+}
+
+.scene-host,
+.garden-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.garden-canvas {
+  display: block;
+  touch-action: none;
+}
+
+.garden-ui {
+  background: linear-gradient(180deg, rgba(246, 243, 234, 0.6) 0%, transparent 36%, transparent 66%, rgba(246, 243, 234, 0.12) 100%);
+}
+
+.brand-lockup,
+.header-reset {
+  text-decoration: none;
+  backdrop-filter: blur(7px);
+}
+
+.garden-toolbar {
+  background: rgba(251, 250, 246, 0.77);
+}
+
+.mode-button {
+  color: #71776b;
+  white-space: nowrap;
+}
+
+.mode-button:hover:not(.mode-button-active) {
+  background: rgba(255, 255, 255, 0.58);
+  color: #485548;
+}
+
+.mode-button-active {
+  background: #fbfaf6;
+  color: #465e4d;
+  box-shadow: 0 2px 8px rgba(56, 61, 48, 0.09);
+}
+
+.rake-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2374776d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 28px;
+}
+
+.rake-select:disabled,
+.toolbar-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.toolbar-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 10px;
+  background: transparent;
+  color: #6f746a;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.toolbar-action:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.7);
+  color: #405748;
+}
+
+.freeze-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 15px;
+  background: #465d4c;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.freeze-action:hover {
+  transform: translateY(-1px);
+  background: #374c3d;
+}
+
+.wallpaper-unlock {
+  box-shadow: 0 4px 18px rgba(31, 37, 29, 0.13);
+}
+
+.toast {
+  backdrop-filter: blur(8px);
+}
+
+@media (max-width: 639px) {
+  .garden-ui {
+    background: linear-gradient(180deg, rgba(246, 243, 234, 0.48) 0%, transparent 42%, transparent 64%, rgba(246, 243, 234, 0.1) 100%);
+  }
+
+  .garden-toolbar {
+    border-radius: 19px;
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+
+  .mode-button {
+    flex: 1;
+    padding-left: 12px;
+    padding-right: 12px;
+    font-size: 11px;
+  }
+
+  .toolbar-action {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .freeze-action {
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .rake-name,
+  .toolbar-action .action-label {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
