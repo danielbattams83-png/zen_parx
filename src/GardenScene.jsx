@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Sparkles } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const BOARD_WIDTH = 11.6;
 const BOARD_DEPTH = 7.15;
@@ -25,13 +26,33 @@ function prepareSandCanvas(context, canvas) {
   context.fillRect(0, 0, canvas.width, canvas.height);
 
   context.save();
-  for (let i = 0; i < 9500; i += 1) {
+  for (let i = 0; i < 24000; i += 1) {
     const shade = Math.random() > 0.5 ? 255 : 0;
-    context.fillStyle = `rgba(${shade},${shade},${shade},${Math.random() * 0.08})`;
+    context.fillStyle = `rgba(${shade},${shade},${shade},${Math.random() * 0.06})`;
     context.fillRect(Math.random() * canvas.width, Math.random() * canvas.height, 1, 1);
   }
   context.restore();
 }
+
+function createStoneGeometry(seed) {
+  const geometry = mergeVertices(new THREE.IcosahedronGeometry(0.62, 4));
+  const positions = geometry.attributes.position;
+  const vertex = new THREE.Vector3();
+  for (let index = 0; index < positions.count; index += 1) {
+    vertex.fromBufferAttribute(positions, index);
+    const variation = (
+      Math.sin(vertex.x * 17 + seed * 2.1) *
+      Math.sin(vertex.y * 13 + seed * 1.7) *
+      Math.cos(vertex.z * 15 - seed)
+    ) * 0.035;
+    vertex.normalize().multiplyScalar(0.62 + variation);
+    positions.setXYZ(index, vertex.x, vertex.y, vertex.z);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+const STONE_GEOMETRIES = STONE_COLORS.map((_, index) => createStoneGeometry(index));
 
 function drawSmoothPath(context, points, profile, tineOffset) {
   const shifted = points.map((point, index) => {
@@ -92,6 +113,7 @@ function toTexturePoint(point) {
 
 function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone, setSelectedStone, surface, historyRef, activeStrokeRef, sandEditedRef, redraw }) {
   const interactionRef = useRef({ mode: null, pointerId: null, stoneId: null, lastPoint: null, lastScreenX: 0 });
+  const isRakingRef = useRef(false);
 
   const captureGroundPoint = (event) => {
     const point = new THREE.Vector3();
@@ -101,6 +123,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
   const finishInteraction = (event) => {
     const interaction = interactionRef.current;
     if (interaction.pointerId !== event.pointerId) return;
+    isRakingRef.current = false;
     if (interaction.mode === 'rake' && activeStrokeRef.current?.points.length > 1) {
       historyRef.current.push(activeStrokeRef.current);
       activeStrokeRef.current = null;
@@ -111,6 +134,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
   };
 
   const startRake = (event) => {
+    isRakingRef.current = !frozen && tool === 'rake';
     if (frozen) return;
     if (tool !== 'rake') {
       setSelectedStone(null);
@@ -127,7 +151,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
 
   const rakeMove = (event) => {
     const interaction = interactionRef.current;
-    if (frozen || interaction.mode !== 'rake' || interaction.pointerId !== event.pointerId || !activeStrokeRef.current) return;
+    if (frozen || !isRakingRef.current || interaction.mode !== 'rake' || interaction.pointerId !== event.pointerId || !activeStrokeRef.current) return;
     const point = toTexturePoint(event.point);
     const last = interaction.lastPoint;
     if (!last || Math.hypot(point.x - last.x, point.y - last.y) < 1.5) return;
@@ -138,6 +162,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
 
   const beginStoneMove = (event, stone) => {
     event.stopPropagation();
+    isRakingRef.current = false;
     if (frozen || tool !== 'move') return;
     const point = captureGroundPoint(event);
     if (!point) return;
@@ -197,9 +222,9 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
           color="#d9caab"
           roughness={1}
           bumpMap={surface.texture}
-          bumpScale={0.055}
+          bumpScale={0.14}
           displacementMap={surface.texture}
-          displacementScale={0.016}
+          displacementScale={0.024}
         />
       </mesh>
 
@@ -211,19 +236,19 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
           scale={stone.scale}
           {...stoneHandlers(stone)}
         >
+          <mesh position={[0, 0.02, 0]} scale={[0.76, 0.025, 0.56]}>
+            <sphereGeometry args={[1, 24, 16]} />
+            <meshBasicMaterial color="#3e392f" transparent opacity={0.14} depthWrite={false} />
+          </mesh>
           <mesh castShadow receiveShadow position={[0, 0.29, 0]} scale={[1.05, 0.48, 0.78]}>
-            <icosahedronGeometry args={[0.62, 2]} />
+            <primitive object={STONE_GEOMETRIES[stone.tone % STONE_GEOMETRIES.length]} attach="geometry" />
             <meshStandardMaterial
               color={STONE_COLORS[stone.tone % STONE_COLORS.length]}
-              roughness={0.91}
+              roughness={0.9}
               metalness={0}
               emissive={selectedStone === stone.id ? '#293a2d' : '#000000'}
               emissiveIntensity={selectedStone === stone.id ? 0.28 : 0}
             />
-          </mesh>
-          <mesh castShadow position={[-0.1, 0.48, -0.03]} scale={[0.38, 0.11, 0.25]}>
-            <icosahedronGeometry args={[1, 1]} />
-            <meshStandardMaterial color="#d7d4c5" roughness={1} transparent opacity={0.15} />
           </mesh>
         </group>
       ))}
@@ -283,7 +308,7 @@ function GardenContents(props) {
       </mesh>
       <SandboxFrame />
       <RakeSurface {...props} />
-      <ContactShadows position={[0, 0.015, 0]} scale={14} opacity={0.3} blur={3} far={3.5} />
+      <ContactShadows position={[0, 0.015, 0]} scale={14} opacity={0.42} blur={3.5} far={3.5} />
       {frozen && <Sparkles count={25} scale={[10.8, 2.8, 6.5]} position={[0, 1.5, 0]} size={2} speed={0.15} opacity={0.22} color="#fff2cf" />}
     </>
   );
