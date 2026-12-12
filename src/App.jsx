@@ -140,7 +140,7 @@ export default function App() {
   const uiVisible = !frozen;
 
   return (
-    <main className="relative min-h-[100svh] overflow-hidden bg-[#f3efe3] text-[#3d4438]">
+    <main className="relative h-[100dvh] min-h-[100svh] overflow-hidden bg-[#f3efe3] text-[#3d4438]" aria-label="Interactive Zen garden">
       <GardenScene
         stones={stones}
         setStones={setStones}
@@ -157,32 +157,17 @@ export default function App() {
         className={`garden-ui pointer-events-none absolute inset-0 z-10 flex flex-col transition-opacity duration-700 ${uiVisible ? 'opacity-100' : 'invisible opacity-0'}`}
         aria-hidden={!uiVisible}
       >
-        <header className="pointer-events-auto flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-7">
+        <header className="pointer-events-auto flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8 sm:pt-5">
           <a className="brand-lockup flex items-center gap-2.5 text-[#3d4438]" href="/" aria-label="Stillspace home">
-            <span className="grid size-9 place-items-center rounded-full bg-[#405748] text-[#f3efe3]"><Icon name="leaf" size={19} /></span>
-            <span className="text-[17px] font-semibold tracking-[-0.7px]">stillspace<span className="text-[#b78356]">.</span></span>
+            <span className="grid size-8 place-items-center rounded-full bg-[#405748]/90 text-[#f3efe3]"><Icon name="leaf" size={17} /></span>
+            <span className="text-[16px] font-semibold tracking-[-0.7px]">stillspace<span className="text-[#b78356]">.</span></span>
           </a>
-          <div className="hidden items-center gap-2 text-[9px] font-semibold tracking-[1.7px] text-[#73776d] sm:flex">
-            <span className="size-1.5 rounded-full bg-[#9da58b]" /> YOUR DAILY MOMENT OF CALM
-          </div>
           <button className="header-reset flex items-center gap-2 rounded-full px-3 py-2 text-[11px] text-[#73776d] transition hover:bg-white/60 hover:text-[#374b3d]" type="button" onClick={resetGarden}>
             <Icon name="reset" size={15} /><span>Start over</span>
           </button>
         </header>
 
-        <section className="pointer-events-none mt-7 text-center sm:mt-12" aria-labelledby="page-title">
-          <div className="mb-2 flex items-center justify-center gap-2 text-[9px] font-semibold tracking-[2px] text-[#858779]">
-            <span className="h-px w-[18px] bg-[#b7ad98]" /> A SPACE TO SLOW DOWN
-          </div>
-          <h1 id="page-title" className="font-serif text-[40px] leading-[1.08] tracking-[-1.3px] text-[#343c34] sm:text-[52px]">
-            Find your <em className="font-normal text-[#778575]">stillness.</em>
-          </h1>
-          <p className="mx-auto mt-2 max-w-[290px] text-[12px] text-[#898a7f] sm:max-w-none sm:text-[13px]">
-            A little sand, a few stones, and a moment that’s just yours.
-          </p>
-        </section>
-
-        <div className="pointer-events-none mt-auto flex justify-center px-3 pb-7 sm:pb-10">
+        <div className="pointer-events-none mt-auto flex justify-center px-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-7">
           <section className="garden-toolbar pointer-events-auto flex w-full max-w-[670px] flex-col gap-3 rounded-[22px] border border-white/60 px-3 py-3.5 shadow-[0_12px_42px_rgba(54,48,35,.12)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4" aria-label="Garden tools">
             <div className="flex items-center gap-1 rounded-full bg-[#e7e4da]/65 p-1" role="group" aria-label="Choose garden tool">
               <ModeButton active={tool === 'rake'} icon="rake" onClick={() => setTool('rake')}>Rake</ModeButton>
