@@ -1,2 +1,2 @@
 # zen_parx
-Immersing live wallpapers
+Immersive live wallpapers
