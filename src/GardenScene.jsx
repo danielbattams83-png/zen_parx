@@ -35,7 +35,7 @@ function prepareSandCanvas(context, canvas) {
 }
 
 function createStoneGeometry(seed) {
-  const geometry = mergeVertices(new THREE.IcosahedronGeometry(0.62, 4));
+  const geometry = mergeVertices(new THREE.IcosahedronGeometry(0.62, 5));
   const positions = geometry.attributes.position;
   const vertex = new THREE.Vector3();
   for (let index = 0; index < positions.count; index += 1) {
@@ -82,10 +82,10 @@ function drawSmoothPath(context, points, profile, tineOffset) {
   context.lineCap = 'round';
   context.lineJoin = 'round';
   context.lineWidth = profile.lineWidth + 2;
-  context.strokeStyle = 'rgba(48, 44, 35, 0.42)';
+  context.strokeStyle = 'rgba(39, 34, 27, 0.58)';
   context.stroke();
   context.lineWidth = profile.lineWidth;
-  context.strokeStyle = 'rgba(68, 61, 48, 0.72)';
+  context.strokeStyle = 'rgba(55, 48, 37, 0.82)';
   context.stroke();
   context.translate(-0.9, -0.9);
   context.lineWidth = 1.1;
@@ -222,9 +222,9 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
           color="#d9caab"
           roughness={1}
           bumpMap={surface.texture}
-          bumpScale={0.14}
+          bumpScale={0.24}
           displacementMap={surface.texture}
-          displacementScale={0.024}
+          displacementScale={0.035}
         />
       </mesh>
 
@@ -238,7 +238,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
         >
           <mesh position={[0, 0.02, 0]} scale={[0.76, 0.025, 0.56]}>
             <sphereGeometry args={[1, 24, 16]} />
-            <meshBasicMaterial color="#3e392f" transparent opacity={0.14} depthWrite={false} />
+            <meshBasicMaterial color="#302b24" transparent opacity={0.2} depthWrite={false} />
           </mesh>
           <mesh castShadow receiveShadow position={[0, 0.29, 0]} scale={[1.05, 0.48, 0.78]}>
             <primitive object={STONE_GEOMETRIES[stone.tone % STONE_GEOMETRIES.length]} attach="geometry" />
@@ -385,6 +385,8 @@ export default function GardenScene({
     }
     historyRef.current.forEach((stroke) => drawRakeStroke(context, stroke));
     if (activeStroke) drawRakeStroke(context, activeStroke);
+    // This texture is both the bump and displacement map, so mark it dirty on
+    // every redraw (including each active rake stroke) to refresh both effects.
     texture.needsUpdate = true;
   }, [surface]);
 
