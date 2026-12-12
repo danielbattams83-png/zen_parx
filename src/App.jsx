@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import GardenScene from './GardenScene.jsx';
+import { deleteScene, listScenes, saveScene } from './gardenStorage.js';
+import { createZenAudio } from './zenAudio.js';
 
-const STORAGE_KEY = 'stillspace-garden-v2';
 const STARTER_STONES = [
   { id: 'stone-1', x: -2.35, z: -0.3, scale: 1.16, rotation: -0.32, tone: 0 },
   { id: 'stone-2', x: -0.78, z: 0.35, scale: 0.78, rotation: 0.45, tone: 1 },
@@ -9,19 +10,6 @@ const STARTER_STONES = [
   { id: 'stone-4', x: 2.45, z: 0.5, scale: 0.67, rotation: 0.7, tone: 1 },
   { id: 'stone-5', x: 0.12, z: 1.4, scale: 0.55, rotation: -0.5, tone: 0 },
 ];
-
-function readSavedGarden() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return null;
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed.stones) || typeof parsed.sandData !== 'string') return null;
-    return parsed;
-  } catch (error) {
-    console.error('Could not restore the saved garden:', error);
-    return null;
-  }
-}
 
 function Icon({ name, size = 18 }) {
   const common = {
@@ -42,6 +30,11 @@ function Icon({ name, size = 18 }) {
   if (name === 'lock') return <svg {...common}><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /><path d="M12 14v3" /></svg>;
   if (name === 'unlock') return <svg {...common}><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 7.5-2" /><path d="M12 14v3" /></svg>;
   if (name === 'spark') return <svg {...common}><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 16 .9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z" /></svg>;
+  if (name === 'menu') return <svg {...common}><path d="M4 7h16M4 12h16M4 17h16" /></svg>;
+  if (name === 'gallery') return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9" r="1.5" /><path d="m21 15-5-5L5 20" /></svg>;
+  if (name === 'sound') return <svg {...common}><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="M17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" /></svg>;
+  if (name === 'bell') return <svg {...common}><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></svg>;
+  if (name === 'plus') return <svg {...common}><path d="M12 5v14M5 12h14" /></svg>;
   return null;
 }
 
@@ -60,14 +53,31 @@ function ModeButton({ active, icon, children, onClick }) {
 }
 
 export default function App() {
-  const [savedGarden] = useState(readSavedGarden);
-  const [stones, setStones] = useState(() => savedGarden?.stones ?? STARTER_STONES);
+  const [stones, setStones] = useState(STARTER_STONES);
   const [tool, setTool] = useState('rake');
   const [rakeStyle, setRakeStyle] = useState('classic');
-  const [frozen, setFrozen] = useState(() => Boolean(savedGarden));
+  const [frozen, setFrozen] = useState(false);
   const [selectedStone, setSelectedStone] = useState(null);
   const [notice, setNotice] = useState('');
+  const [lightingPreset, setLightingPreset] = useState('sunrise');
+  const [lanternIntensity, setLanternIntensity] = useState(5);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [studioMenuOpen, setStudioMenuOpen] = useState(false);
+  const [scenes, setScenes] = useState([]);
+  const [sceneName, setSceneName] = useState('Quiet morning');
+  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [gardenSessionKey, setGardenSessionKey] = useState('starter');
+  const [initialSandData, setInitialSandData] = useState(undefined);
   const sandApiRef = useRef(null);
+  const audioRef = useRef(null);
+  if (!audioRef.current) audioRef.current = createZenAudio();
+
+  useEffect(() => {
+    listScenes().then(setScenes).catch((error) => {
+      console.error('Could not open the scene gallery:', error);
+      showNotice('The scene gallery could not be opened.');
+    });
+  }, []);
 
   const showNotice = useCallback((message) => {
     setNotice(message);
@@ -78,26 +88,8 @@ export default function App() {
   useEffect(() => () => window.clearTimeout(showNotice.timeout), [showNotice]);
 
   const toggleFreeze = () => {
-    if (frozen) {
-      setFrozen(false);
-      setSelectedStone(null);
-      showNotice('Your garden is ready for you.');
-      return;
-    }
-
-    try {
-      const sandData = sandApiRef.current?.toDataURL();
-      if (!sandData) {
-        showNotice('The garden is still getting ready. Try again in a moment.');
-        return;
-      }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ stones, sandData }));
-      setFrozen(true);
-      setSelectedStone(null);
-    } catch (error) {
-      console.error('Could not save the garden:', error);
-      showNotice('Could not save. Check your browser storage settings.');
-    }
+    setFrozen((current) => !current);
+    setSelectedStone(null);
   };
 
   const smoothSand = () => {
@@ -109,15 +101,11 @@ export default function App() {
   const resetGarden = () => {
     setStones(STARTER_STONES);
     setSelectedStone(null);
-    sandApiRef.current?.clear();
+    setInitialSandData(undefined);
+    setGardenSessionKey(`fresh-${Date.now()}`);
+    setLightingPreset('sunrise');
     setFrozen(false);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-      showNotice('A fresh patch of sand.');
-    } catch (error) {
-      console.error('Could not clear the saved garden:', error);
-      showNotice('The garden reset, but the saved copy could not be cleared.');
-    }
+    showNotice('A fresh patch of sand.');
   };
 
   const addStone = () => {
@@ -128,6 +116,7 @@ export default function App() {
     const stone = {
       id: `stone-${Date.now()}`,
       x: Math.cos(angle) * radius,
+      y: 0.31 * (0.62 + (next % 4) * 0.13),
       z: Math.sin(angle) * radius * 0.6,
       scale: 0.62 + (next % 4) * 0.13,
       rotation: angle,
@@ -137,11 +126,99 @@ export default function App() {
     setSelectedStone(stone.id);
   };
 
+  const refreshScenes = useCallback(async () => {
+    setScenes(await listScenes());
+  }, []);
+
+  const saveCurrentScene = async (event) => {
+    event?.preventDefault();
+    const sandData = sandApiRef.current?.toDataURL();
+    if (!sandData) {
+      showNotice('The garden is still getting ready. Try again in a moment.');
+      return;
+    }
+    const name = sceneName.trim() || `Zen scene ${scenes.length + 1}`;
+    const scene = {
+      id: globalThis.crypto?.randomUUID?.() ?? `scene-${Date.now()}`,
+      name,
+      updatedAt: Date.now(),
+      sandData,
+      thumbnail: sandApiRef.current.thumbnail(stones),
+      stones,
+      lightingPreset,
+    };
+    try {
+      await saveScene(scene);
+      await refreshScenes();
+      setSceneName(`${name} II`);
+      showNotice(`Saved “${name}” to your gallery.`);
+    } catch (error) {
+      console.error('Could not save the scene:', error);
+      showNotice('Could not save this scene. Device storage may be full.');
+    }
+  };
+
+  const openScene = (scene) => {
+    setStones(scene.stones ?? STARTER_STONES);
+    setInitialSandData(scene.sandData);
+    setLightingPreset(scene.lightingPreset ?? 'sunrise');
+    setGardenSessionKey(`${scene.id}-${Date.now()}`);
+    setSelectedStone(null);
+    setFrozen(false);
+    setGalleryOpen(false);
+    showNotice(`Opened “${scene.name}”.`);
+  };
+
+  const removeScene = async (scene) => {
+    try {
+      await deleteScene(scene.id);
+      await refreshScenes();
+    } catch (error) {
+      console.error('Could not delete the scene:', error);
+      showNotice('Could not remove that scene.');
+    }
+  };
+
+  const toggleAudio = async () => {
+    if (audioEnabled) {
+      audioRef.current.disable();
+      setAudioEnabled(false);
+      return;
+    }
+    try {
+      const enabled = await audioRef.current.enable();
+      setAudioEnabled(enabled);
+      if (!enabled) showNotice('Audio is not available in this browser.');
+    } catch (error) {
+      console.error('Could not enable ambient audio:', error);
+      showNotice('Audio could not be started.');
+    }
+  };
+
+  const playBell = () => {
+    audioRef.current.bell();
+  };
+
+  const onRakeSound = useCallback((speed) => audioRef.current?.scrape(speed), []);
+  const onStoneImpact = useCallback(() => audioRef.current?.clink(0.7), []);
+  const enterTool = (nextTool) => {
+    setTool(nextTool);
+    setFrozen(false);
+    setStudioMenuOpen(false);
+  };
+
+  const openGallery = () => {
+    setStudioMenuOpen(false);
+    setGalleryOpen(true);
+    setFrozen(false);
+  };
+
   const uiVisible = !frozen;
 
   return (
-    <main className="relative h-[100dvh] min-h-[100svh] overflow-hidden bg-[#f3efe3] text-[#3d4438]" aria-label="Interactive Zen garden">
+    <main className="relative h-[100dvh] min-h-[100svh] overflow-hidden bg-[#6d5a48] text-[#3d4438]" aria-label="Interactive Zen garden">
       <GardenScene
+        key={gardenSessionKey}
         stones={stones}
         setStones={setStones}
         tool={tool}
@@ -150,18 +227,48 @@ export default function App() {
         selectedStone={selectedStone}
         setSelectedStone={setSelectedStone}
         sandApiRef={sandApiRef}
-        initialSandData={savedGarden?.sandData}
+        initialSandData={initialSandData}
+        lightingPreset={lightingPreset}
+        lanternIntensity={lanternIntensity}
+        onRakeSound={onRakeSound}
+        onStoneImpact={onStoneImpact}
       />
 
       <div
         className={`garden-ui pointer-events-none absolute inset-0 z-10 flex flex-col transition-opacity duration-700 ${uiVisible ? 'opacity-100' : 'invisible opacity-0'}`}
         aria-hidden={!uiVisible}
       >
-        <header className="pointer-events-auto flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8 sm:pt-5">
-          <a className="brand-lockup flex items-center gap-2.5 text-[#3d4438]" href="/" aria-label="Stillspace home">
-            <span className="grid size-8 place-items-center rounded-full bg-[#405748]/90 text-[#f3efe3]"><Icon name="leaf" size={17} /></span>
-            <span className="text-[16px] font-semibold tracking-[-0.7px]">stillspace<span className="text-[#b78356]">.</span></span>
-          </a>
+        <header className="pointer-events-auto relative flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-8 sm:pt-5">
+          <div className="flex items-center gap-2">
+            <a className="brand-lockup flex items-center gap-2.5 text-[#3d4438]" href="/" aria-label="Stillspace home">
+              <span className="grid size-8 place-items-center rounded-full bg-[#405748]/90 text-[#f3efe3]"><Icon name="leaf" size={17} /></span>
+              <span className="text-[16px] font-semibold tracking-[-0.7px]">stillspace<span className="text-[#b78356">.</span></span>
+            </a>
+            <button className="studio-menu-button" type="button" aria-expanded={studioMenuOpen} aria-label="Open Zen Studio menu" onClick={() => setStudioMenuOpen((open) => !open)}>
+              <Icon name="menu" size={17} /><span>Studio</span>
+            </button>
+          </div>
+          {studioMenuOpen && (
+            <div className="studio-menu" role="menu" aria-label="Zen Studio">
+              <p className="studio-menu-title">Zen Studio</p>
+              <button type="button" role="menuitem" onClick={() => enterTool('rake')}><Icon name="rake" size={16} />Rake garden</button>
+              <button type="button" role="menuitem" onClick={() => enterTool('move')}><Icon name="move" size={16} />Stack stones</button>
+              <button type="button" role="menuitem" onClick={() => { setFrozen(true); setStudioMenuOpen(false); setSelectedStone(null); }}><Icon name="lock" size={16} />Freeze / wallpaper mode</button>
+              <button type="button" role="menuitem" onClick={openGallery}><Icon name="gallery" size={16} />Gallery</button>
+              <label className="studio-light-label" htmlFor="lighting-preset"><span>Lighting</span>
+                <select id="lighting-preset" value={lightingPreset} onChange={(event) => setLightingPreset(event.target.value)}>
+                  <option value="sunrise">Sunrise</option>
+                  <option value="dusk">Dusk</option>
+                  <option value="lantern">Lantern glow</option>
+                </select>
+              </label>
+              {lightingPreset === 'lantern' && <label className="lantern-intensity"><span>Lantern</span><input aria-label="Lantern brightness" type="range" min="2" max="9" step="0.5" value={lanternIntensity} onChange={(event) => setLanternIntensity(Number(event.target.value))} /></label>}
+              <div className="studio-audio-row">
+                <button type="button" onClick={toggleAudio}><Icon name="sound" size={16} />{audioEnabled ? 'Mute ambience' : 'Ambient audio'}</button>
+                <button type="button" aria-label="Play temple bell" title="Temple bell" onClick={playBell} disabled={!audioEnabled}><Icon name="bell" size={16} /></button>
+              </div>
+            </div>
+          )}
           <button className="header-reset flex items-center gap-2 rounded-full px-3 py-2 text-[11px] text-[#73776d] transition hover:bg-white/60 hover:text-[#374b3d]" type="button" onClick={resetGarden}>
             <Icon name="reset" size={15} /><span>Start over</span>
           </button>
@@ -170,8 +277,8 @@ export default function App() {
         <div className="pointer-events-none mt-auto flex justify-center px-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-7">
           <section className="garden-toolbar pointer-events-auto flex w-full max-w-[670px] flex-col gap-3 rounded-[22px] border border-white/60 px-3 py-3.5 shadow-[0_12px_42px_rgba(54,48,35,.12)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4" aria-label="Garden tools">
             <div className="flex items-center gap-1 rounded-full bg-[#e7e4da]/65 p-1" role="group" aria-label="Choose garden tool">
-              <ModeButton active={tool === 'rake'} icon="rake" onClick={() => setTool('rake')}>Rake</ModeButton>
-              <ModeButton active={tool === 'move'} icon="move" onClick={() => setTool('move')}>Move stones</ModeButton>
+              <ModeButton active={tool === 'rake'} icon="rake" onClick={() => enterTool('rake')}><span className="hidden sm:inline">Rake garden</span><span className="sm:hidden">Rake</span></ModeButton>
+              <ModeButton active={tool === 'move'} icon="move" onClick={() => enterTool('move')}><span className="hidden sm:inline">Stack stones</span><span className="sm:hidden">Stack</span></ModeButton>
             </div>
 
             <div className="flex items-center justify-between gap-3 sm:justify-start">
@@ -186,13 +293,15 @@ export default function App() {
                   onChange={(event) => setRakeStyle(event.target.value)}
                   disabled={frozen || tool !== 'rake'}
                 >
-                  <option value="fine">Fine · 5 tine</option>
+                  <option value="fine">Fine · 11 tine</option>
                   <option value="classic">Classic · 7 tine</option>
-                  <option value="wide">Wide · 9 tine</option>
+                  <option value="wide">Wide · 4 tine</option>
+                  <option value="leveler">Smooth leveler</option>
                 </select>
               </label>
 
               <span className="h-6 w-px bg-[#d6d3c8]" />
+              {tool === 'move' && <button className="toolbar-action" type="button" onClick={addStone} aria-label="Add a stone"><Icon name="plus" size={16} /><span className="hidden sm:inline">Stone</span></button>}
               <button className="toolbar-action" type="button" onClick={smoothSand} disabled={frozen} aria-label="Smooth sand">
                 <Icon name="reset" size={15} /><span className="action-label hidden sm:inline">Smooth sand</span><span className="action-label sm:hidden">Smooth</span>
               </button>
@@ -207,6 +316,40 @@ export default function App() {
           TAKE A BREATH · YOU’RE RIGHT WHERE YOU NEED TO BE
         </footer>
       </div>
+
+      {galleryOpen && (
+        <div className="gallery-layer" role="presentation">
+          <button className="gallery-backdrop" type="button" aria-label="Close scene gallery" onClick={() => setGalleryOpen(false)} />
+          <aside className="gallery-drawer" role="dialog" aria-modal="true" aria-labelledby="gallery-title">
+            <div className="gallery-heading">
+              <div><p className="eyebrow">YOUR QUIET PLACES</p><h2 id="gallery-title">Scene gallery</h2></div>
+              <button className="gallery-close" type="button" aria-label="Close gallery" onClick={() => setGalleryOpen(false)}>×</button>
+            </div>
+            <form className="gallery-save-form" onSubmit={saveCurrentScene}>
+              <label htmlFor="scene-name">Save this garden</label>
+              <div className="gallery-save-row">
+                <input id="scene-name" value={sceneName} maxLength={48} onChange={(event) => setSceneName(event.target.value)} placeholder="Name your scene" />
+                <button type="submit">Save scene</button>
+              </div>
+            </form>
+            <div className="gallery-list" aria-live="polite">
+              {scenes.length === 0 ? (
+                <div className="gallery-empty"><Icon name="gallery" size={26} /><p>Your saved gardens will appear here.</p><span>Keep a sand pattern, stone stack, and light you want to return to.</span></div>
+              ) : scenes.map((scene) => (
+                <article className="scene-card" key={scene.id}>
+                  <img src={scene.thumbnail} alt={`Thumbnail of ${scene.name}`} />
+                  <div className="scene-card-copy"><h3>{scene.name}</h3><p>{scene.lightingPreset ?? 'sunrise'} · {new Date(scene.updatedAt).toLocaleDateString()}</p></div>
+                  <div className="scene-card-actions">
+                    <button type="button" onClick={() => openScene(scene)}>Open</button>
+                    <button className="scene-delete" type="button" aria-label={`Delete ${scene.name}`} onClick={() => removeScene(scene)}>Delete</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <p className="gallery-storage-note">Scenes are stored on this device.</p>
+          </aside>
+        </div>
+      )}
 
       <button
         className={`wallpaper-unlock fixed right-4 top-4 z-20 grid size-10 place-items-center rounded-full border border-white/30 bg-[#34483c]/40 text-[#fffdf5]/90 backdrop-blur-md transition-opacity duration-500 hover:bg-[#34483c]/65 hover:text-white sm:right-6 sm:top-6 ${frozen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}

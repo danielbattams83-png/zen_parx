@@ -29,6 +29,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },
     }),
   ],
@@ -36,6 +37,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('/node_modules/@react-three/rapier/') || id.includes('/node_modules/@dimforge/rapier3d-compat/')) return 'physics';
           if (id.includes('/node_modules/three/')) return 'three';
           if (id.includes('/node_modules/react')) return 'react';
         },
