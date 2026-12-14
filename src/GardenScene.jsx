@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, RoundedBox, Sparkles } from '@react-three/drei';
+import { ContactShadows, Environment, RoundedBox, Sparkles, useGLTF, useTexture } from '@react-three/drei';
 import { CuboidCollider, Physics, RigidBody, useRapier } from '@react-three/rapier';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -36,55 +36,6 @@ function prepareSandCanvas(context, canvas) {
   context.restore();
 }
 
-function createWoodTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
-  const context = canvas.getContext('2d');
-  context.fillStyle = '#a77a54';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  for (let line = 0; line < 180; line += 1) {
-    const y = Math.random() * canvas.height;
-    context.beginPath();
-    context.moveTo(0, y);
-    context.bezierCurveTo(canvas.width * 0.3, y + Math.random() * 8 - 4, canvas.width * 0.7, y + Math.random() * 8 - 4, canvas.width, y + Math.random() * 5 - 2.5);
-    context.strokeStyle = Math.random() > 0.52 ? 'rgba(54,31,19,0.11)' : 'rgba(238,191,137,0.12)';
-    context.lineWidth = Math.random() * 2.2 + 0.35;
-    context.stroke();
-  }
-  for (let knot = 0; knot < 12; knot += 1) {
-    const x = Math.random() * canvas.width;
-    const y = Math.random() * canvas.height;
-    context.beginPath();
-    context.ellipse(x, y, Math.random() * 20 + 5, Math.random() * 4 + 1, 0, 0, Math.PI * 2);
-    context.strokeStyle = 'rgba(50,30,19,0.16)';
-    context.lineWidth = 1.5;
-    context.stroke();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  return texture;
-}
-
-function createStoneTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const context = canvas.getContext('2d');
-  context.fillStyle = '#aaaaaa';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  for (let i = 0; i < 16000; i += 1) {
-    const gray = 55 + Math.random() * 165;
-    context.fillStyle = `rgba(${gray},${gray},${gray},${Math.random() * 0.2})`;
-    context.fillRect(Math.random() * canvas.width, Math.random() * canvas.height, Math.random() * 2 + 0.4, Math.random() * 2 + 0.4);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  return texture;
-}
-
 function createSandColorTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = TEXTURE_WIDTH;
@@ -92,17 +43,6 @@ function createSandColorTexture() {
   const context = canvas.getContext('2d');
   context.fillStyle = '#e4d4b5';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  for (let grain = 0; grain < 72000; grain += 1) {
-    const shade = Math.random() > 0.52 ? '255, 249, 228' : '111, 93, 65';
-    context.fillStyle = `rgba(${shade}, ${Math.random() * 0.09})`;
-    context.fillRect(Math.random() * canvas.width, Math.random() * canvas.height, Math.random() * 1.8 + 0.35, Math.random() * 1.8 + 0.35);
-  }
-  for (let patch = 0; patch < 3500; patch += 1) {
-    context.fillStyle = `rgba(126, 107, 77, ${Math.random() * 0.045})`;
-    context.beginPath();
-    context.ellipse(Math.random() * canvas.width, Math.random() * canvas.height, Math.random() * 2.4 + 0.8, Math.random() * 1.8 + 0.5, Math.random() * Math.PI, 0, Math.PI * 2);
-    context.fill();
-  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -129,7 +69,7 @@ function createStoneGeometry(seed) {
 
 const STONE_GEOMETRIES = STONE_COLORS.map((_, index) => createStoneGeometry(index));
 
-function drawSmoothPath(context, points, profile, tineOffset) {
+function drawSmoothPath(context, points, profile, tineOffset, surface = 'bump') {
   const shifted = points.map((point, index) => {
     const before = points[Math.max(0, index - 1)];
     const after = points[Math.min(points.length - 1, index + 1)];
@@ -156,6 +96,12 @@ function drawSmoothPath(context, points, profile, tineOffset) {
 
   context.lineCap = 'round';
   context.lineJoin = 'round';
+  if (surface === 'color') {
+    context.lineWidth = profile.lineWidth * 1.6;
+    context.strokeStyle = 'rgba(117, 91, 61, 0.3)';
+    context.stroke();
+    return;
+  }
   context.lineWidth = profile.lineWidth + 5;
   context.strokeStyle = 'rgba(39, 33, 25, 0.72)';
   context.stroke();
@@ -177,7 +123,7 @@ function drawSmoothPath(context, points, profile, tineOffset) {
   context.translate(normalX * 2.2, normalY * 2.2);
 }
 
-function drawRakeStroke(context, stroke) {
+function drawRakeStroke(context, stroke, surface = 'bump') {
   const profile = RAKE_PROFILES[stroke.style] ?? RAKE_PROFILES.classic;
   const points = stroke.points;
   if (!points.length) return;
@@ -186,15 +132,24 @@ function drawRakeStroke(context, stroke) {
       const offset = (tine - (profile.prongs - 1) / 2) * profile.gap;
       context.beginPath();
       context.arc(points[0].x, points[0].y + offset, Math.max(2, profile.lineWidth * 0.7), 0, Math.PI * 2);
-      context.fillStyle = 'rgba(48, 41, 31, 0.72)';
+      context.fillStyle = surface === 'bump' ? 'rgba(30, 22, 14, 0.88)' : 'rgba(112, 87, 58, 0.3)';
       context.fill();
     }
     return;
   }
+  context.save();
   for (let tine = 0; tine < profile.prongs; tine += 1) {
     const offset = (tine - (profile.prongs - 1) / 2) * profile.gap;
-    drawSmoothPath(context, points, profile, offset);
+    drawSmoothPath(context, points, profile, offset, surface);
   }
+  context.restore();
+}
+
+function drawRakeSegment(surface, stroke) {
+  drawRakeStroke(surface.context, stroke, 'bump');
+  drawRakeStroke(surface.sandColorTexture.image.getContext('2d'), stroke, 'color');
+  surface.texture.needsUpdate = true;
+  surface.sandColorTexture.needsUpdate = true;
 }
 
 function drawSandFootprint(context, footprint) {
@@ -224,7 +179,7 @@ function toTexturePoint(uv) {
   };
 }
 
-function StoneBody({ stone, stoneTexture, selectedStone, setSelectedStone, tool, frozen, onSettle, onSandImpact, onStoneImpact }) {
+function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, frozen, onSettle, onSandImpact, onStoneImpact }) {
   const bodyRef = useRef(null);
   const draggingRef = useRef(false);
   const targetRef = useRef(new THREE.Vector3());
@@ -361,7 +316,9 @@ function StoneBody({ stone, stoneTexture, selectedStone, setSelectedStone, tool,
         <primitive object={STONE_GEOMETRIES[stone.tone % STONE_GEOMETRIES.length]} attach="geometry" />
         <meshStandardMaterial
           color={STONE_COLORS[stone.tone % STONE_COLORS.length]}
-          map={stoneTexture}
+          map={stoneMaps.color}
+          normalMap={stoneMaps.normal}
+          roughnessMap={stoneMaps.roughness}
           roughness={0.9}
           metalness={0}
           emissive={selectedStone === stone.id ? '#293a2d' : '#000000'}
@@ -372,11 +329,24 @@ function StoneBody({ stone, stoneTexture, selectedStone, setSelectedStone, tool,
   );
 }
 
-function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone, setSelectedStone, surface, historyRef, activeStrokeRef, sandEditedRef, redraw, stampSandFootprint, onRakeSound, onStoneImpact }) {
+function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone, setSelectedStone, surface, sandMaps, stoneMaps, historyRef, activeStrokeRef, sandEditedRef, redraw, stampSandFootprint, onRakeSound, onStoneImpact }) {
   const interactionRef = useRef({ mode: null, pointerId: null, stoneId: null, lastPoint: null, lastScreenX: 0 });
   const isRakingRef = useRef(false);
   const activeRakeRef = useRef(null);
+  const rakeTargetRef = useRef({ position: new THREE.Vector3(), rotation: 0 });
   const lastRakeMoveTimeRef = useRef(0);
+
+  useFrame((_, delta) => {
+    const rake = activeRakeRef.current;
+    if (!rake) return;
+    const alpha = 1 - Math.exp(-24 * Math.min(delta, 0.05));
+    rake.position.lerp(rakeTargetRef.current.position, alpha);
+    const angleDelta = THREE.MathUtils.euclideanModulo(
+      rakeTargetRef.current.rotation - rake.rotation.y + Math.PI,
+      Math.PI * 2,
+    ) - Math.PI;
+    rake.rotation.y += angleDelta * alpha;
+  });
 
   const finishInteraction = (event) => {
     const interaction = interactionRef.current;
@@ -413,7 +383,8 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
     redraw(activeStrokeRef.current);
     setSelectedStone(null);
     if (activeRakeRef.current) {
-      activeRakeRef.current.position.set(event.point.x, 0.06, event.point.z);
+      rakeTargetRef.current.position.set(event.point.x, 0.06, event.point.z);
+      rakeTargetRef.current.rotation = 0;
       activeRakeRef.current.visible = true;
     }
     if (event.nativeEvent.isTrusted) {
@@ -425,24 +396,32 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
     const interaction = interactionRef.current;
     if (!event.uv) return;
     if (activeRakeRef.current) {
-      activeRakeRef.current.position.set(event.point.x, 0.06, event.point.z);
+      rakeTargetRef.current.position.set(event.point.x, 0.06, event.point.z);
       activeRakeRef.current.visible = !frozen && tool === 'rake';
     }
     if (frozen || tool !== 'rake' || !isRakingRef.current || interaction.mode !== 'rake' || interaction.pointerId !== event.pointerId || !activeStrokeRef.current) return;
     const point = toTexturePoint(event.uv);
     const last = interaction.lastPoint;
     if (last && Math.hypot(point.x - last.x, point.y - last.y) >= 1) {
-      activeStrokeRef.current.points.push(point);
+      const distance = Math.hypot(point.x - last.x, point.y - last.y);
+      const steps = Math.max(1, Math.ceil(distance / 3));
+      const segmentPoints = [last];
+      for (let step = 1; step <= steps; step += 1) {
+        const t = step / steps;
+        const interpolated = { x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t };
+        activeStrokeRef.current.points.push(interpolated);
+        segmentPoints.push(interpolated);
+      }
+      drawRakeSegment(surface, { style: activeStrokeRef.current.style, points: segmentPoints });
       const dx = point.x - last.x;
       const dy = point.y - last.y;
-      if (activeRakeRef.current) activeRakeRef.current.rotation.y = Math.atan2(dx, dy);
+      rakeTargetRef.current.rotation = Math.atan2(dx, dy);
       const now = event.nativeEvent.timeStamp;
       const elapsed = THREE.MathUtils.clamp((now - lastRakeMoveTimeRef.current) / 1000, 0.008, 0.12);
       onRakeSound(Math.hypot(dx, dy) / elapsed);
       lastRakeMoveTimeRef.current = now;
       interaction.lastPoint = point;
     }
-    redraw(activeStrokeRef.current);
   };
 
   return (
@@ -464,13 +443,15 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
           map={surface.sandColorTexture}
           roughness={1}
           bumpMap={surface.texture}
-          bumpScale={0.24}
+          bumpScale={0.35}
+          normalMap={sandMaps.normal}
+          roughnessMap={sandMaps.roughness}
           displacementMap={surface.texture}
           displacementScale={0.028}
         />
       </mesh>
 
-      <group ref={activeRakeRef} visible={false}>
+      <group ref={activeRakeRef} visible={false} raycast={() => null}>
         <MiniatureRake style={rakeStyle} hovering />
       </group>
 
@@ -478,7 +459,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
         <StoneBody
           key={stone.id}
           stone={stone}
-          stoneTexture={surface.stoneTexture}
+          stoneMaps={stoneMaps}
           selectedStone={selectedStone}
           setSelectedStone={setSelectedStone}
           tool={tool}
@@ -506,7 +487,7 @@ function MiniatureRake({ style, hovering = false }) {
   const handleMaterial = <meshStandardMaterial color="#805331" roughness={0.86} />;
   const headMaterial = <meshStandardMaterial color="#a7794f" roughness={0.88} />;
   return (
-    <group>
+    <group raycast={() => null}>
       <mesh position={[0, 0.075, handleLength * 0.45]} rotation={[Math.PI / 2, 0, 0]} castShadow raycast={() => null}>
         <cylinderGeometry args={[0.025, 0.035, handleLength, 8]} />
         {handleMaterial}
@@ -529,19 +510,19 @@ function MiniatureRake({ style, hovering = false }) {
   );
 }
 
-function WoodDeck({ texture }) {
+function WoodDeck({ maps }) {
   return (
     <group>
       <mesh position={[0, -0.36, 0]} receiveShadow>
         <boxGeometry args={[22, 0.12, 19]} />
-        <meshStandardMaterial color="#dfb78e" map={texture} roughness={0.9} />
+        <meshStandardMaterial map={maps.color} normalMap={maps.normal} roughnessMap={maps.roughness} roughness={1} />
       </mesh>
       {Array.from({ length: 9 }, (_, index) => {
         const x = -8 + index * 2;
         return (
           <mesh key={index} position={[x, -0.273, 0]} castShadow receiveShadow>
             <boxGeometry args={[1.96, 0.025, 18.8]} />
-            <meshStandardMaterial color={index % 2 ? '#e2bb91' : '#d8ad81'} map={texture} roughness={0.9} />
+          <meshStandardMaterial map={maps.color} normalMap={maps.normal} roughnessMap={maps.roughness} roughness={1} />
           </mesh>
         );
       })}
@@ -549,12 +530,12 @@ function WoodDeck({ texture }) {
   );
 }
 
-function SandboxFrame({ texture }) {
+function SandboxFrame({ maps }) {
   const width = BOARD_WIDTH + 0.42;
   const depth = BOARD_DEPTH + 0.42;
   const railHeight = 0.44;
   const railWidth = 0.3;
-  const wood = <meshStandardMaterial color="#e3bd95" map={texture} roughness={0.88} />;
+  const wood = <meshStandardMaterial map={maps.color} normalMap={maps.normal} roughnessMap={maps.roughness} roughness={1} />;
   return (
     <group>
       <RoundedBox args={[width, railHeight, railWidth]} radius={0.055} smoothness={3} position={[0, -0.04, -depth / 2]} castShadow receiveShadow>
@@ -577,7 +558,7 @@ function SandboxFrame({ texture }) {
           </mesh>
           <mesh position={[0, -0.065, 0]} castShadow>
             <boxGeometry args={[0.14, 0.11, 0.025]} />
-            <meshStandardMaterial color="#805438" map={texture} roughness={0.9} />
+            <meshStandardMaterial map={maps.color} normalMap={maps.normal} roughnessMap={maps.roughness} roughness={1} />
           </mesh>
         </group>
       )))}
@@ -603,122 +584,51 @@ function TableRakes({ activeStyle }) {
 }
 
 function MossAndGrass() {
-  const clumps = Array.from({ length: 8 }, (_, index) => ({
-    x: -4.6 + (index % 4) * 0.28,
-    z: -2.75 + Math.floor(index / 4) * 0.3,
-    scale: 0.14 + (index % 3) * 0.035,
-  }));
-  const blades = Array.from({ length: 22 }, (_, index) => {
-    const angle = index * 2.399;
-    return {
-      x: -4.15 + Math.cos(angle) * (0.14 + (index % 4) * 0.035),
-      z: -2.45 + Math.sin(angle) * (0.12 + (index % 3) * 0.04),
-      height: 0.28 + (index % 5) * 0.07,
-      rotation: angle,
-    };
-  });
   return (
     <group>
-      {clumps.map((moss, index) => (
-        <mesh key={`moss-${index}`} position={[moss.x, 0.13, moss.z]} scale={[moss.scale * 1.5, moss.scale * 0.5, moss.scale]} castShadow receiveShadow>
-          <dodecahedronGeometry args={[1, 1]} />
-          <meshStandardMaterial color={index % 3 ? '#64764e' : '#788454'} roughness={1} />
-        </mesh>
-      ))}
-      {blades.map((blade, index) => (
-        <mesh key={`grass-${index}`} position={[blade.x, blade.height / 2 + 0.1, blade.z]} rotation={[Math.sin(blade.rotation) * 0.2, blade.rotation, Math.cos(blade.rotation) * 0.18]} castShadow>
-          <coneGeometry args={[0.025, blade.height, 5]} />
-          <meshStandardMaterial color={index % 3 ? '#74804d' : '#a29c61'} roughness={0.92} />
-        </mesh>
-      ))}
-      {[-4.65, -3.75].map((x, index) => (
-        <mesh key={`accent-rock-${index}`} position={[x, 0.18, -2.25]} scale={[0.22, 0.15, 0.18]} castShadow receiveShadow>
-          <dodecahedronGeometry args={[1, 2]} />
-          <meshStandardMaterial color={index ? '#777873' : '#615d55'} roughness={0.94} />
-        </mesh>
+      {Array.from({ length: 8 }, (_, index) => (
+        <AssetModel
+          key={`moss-${index}`}
+          url="/models/moss.glb"
+          position={[-4.6 + (index % 4) * 0.28, 0, -2.75 + Math.floor(index / 4) * 0.3]}
+          targetHeight={0.42}
+        />
       ))}
     </group>
   );
 }
 
+function AssetModel({ url, position, targetHeight }) {
+  const { scene } = useGLTF(url);
+  const model = useMemo(() => {
+    const clone = scene.clone(true);
+    const bounds = new THREE.Box3().setFromObject(clone);
+    const size = bounds.getSize(new THREE.Vector3());
+    const scale = targetHeight / Math.max(size.y, 0.001);
+    clone.scale.setScalar(scale);
+    clone.position.y = -bounds.min.y * scale;
+    clone.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+    return clone;
+  }, [scene, targetHeight]);
+  return <primitive object={model} position={position} />;
+}
+
 function BonsaiTree() {
-  const trunk = useMemo(() => {
-    const points = [
-      new THREE.Vector3(0, 0.35, 0),
-      new THREE.Vector3(-0.12, 0.72, 0.02),
-      new THREE.Vector3(-0.02, 1.04, 0.02),
-      new THREE.Vector3(0.19, 1.28, 0),
-      new THREE.Vector3(0.23, 1.5, -0.02),
-    ];
-    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 32, 0.075, 8, false);
-  }, []);
-  const branches = [
-    { start: [-0.06, 0.83, 0], end: [-0.5, 1.12, 0.02], radius: 0.034 },
-    { start: [0.05, 1.03, 0.01], end: [0.52, 1.3, 0.02], radius: 0.03 },
-    { start: [0.15, 1.22, 0], end: [-0.22, 1.46, -0.04], radius: 0.025 },
-    { start: [0.2, 1.38, -0.02], end: [0.55, 1.58, -0.04], radius: 0.022 },
-  ];
-  const canopies = [
-    [-0.48, 1.23, 0.02, 0.34],
-    [0.5, 1.42, 0.04, 0.35],
-    [-0.14, 1.57, -0.06, 0.37],
-    [0.53, 1.74, -0.04, 0.29],
-    [0.17, 1.91, 0.02, 0.32],
-    [-0.52, 1.49, -0.07, 0.24],
-  ];
-  return (
-    <group position={[4.18, 0, -2.38]}>
-      <mesh position={[0, 0.19, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.62, 0.67, 0.24, 32]} />
-        <meshStandardMaterial color="#53615f" roughness={0.42} metalness={0.02} />
-      </mesh>
-      <mesh position={[0, 0.325, 0]} receiveShadow>
-        <cylinderGeometry args={[0.55, 0.55, 0.04, 32]} />
-        <meshStandardMaterial color="#403328" roughness={1} />
-      </mesh>
-      <mesh castShadow>
-        <primitive object={trunk} attach="geometry" />
-        <meshStandardMaterial color="#59402e" roughness={0.96} />
-      </mesh>
-      {branches.map((branch, index) => {
-        const start = new THREE.Vector3(...branch.start);
-        const end = new THREE.Vector3(...branch.end);
-        const direction = end.clone().sub(start);
-        return (
-          <mesh key={`branch-${index}`} position={start.clone().add(end).multiplyScalar(0.5)} quaternion={new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize())} castShadow>
-            <cylinderGeometry args={[branch.radius * 0.6, branch.radius, direction.length(), 7]} />
-            <meshStandardMaterial color="#604731" roughness={0.96} />
-          </mesh>
-        );
-      })}
-      {canopies.map(([x, y, z, scale], index) => (
-        <group key={`canopy-${index}`} position={[x, y, z]}>
-          <mesh scale={[scale * 1.1, scale * 0.62, scale * 0.94]} castShadow receiveShadow>
-            <icosahedronGeometry args={[1, 1]} />
-            <meshStandardMaterial color={['#526b43', '#667a4c', '#748653'][index % 3]} roughness={0.92} />
-          </mesh>
-          {Array.from({ length: 5 }, (_, leaf) => {
-            const angle = (leaf / 5) * Math.PI * 2 + index * 0.65;
-            return (
-              <mesh key={leaf} position={[Math.cos(angle) * scale * 0.32, Math.sin(leaf * 3.1) * scale * 0.17, Math.sin(angle) * scale * 0.32]} scale={[scale * 0.45, scale * 0.29, scale * 0.4]} castShadow receiveShadow>
-                <icosahedronGeometry args={[1, 1]} />
-                <meshStandardMaterial color={['#596f45', '#6d804d', '#829052'][leaf % 3]} roughness={0.95} />
-              </mesh>
-            );
-          })}
-        </group>
-      ))}
-    </group>
-  );
+  return <AssetModel url="/models/bonsai.glb" position={[4.18, 0, -2.38]} targetHeight={2.3} />;
 }
 
 function Sunlight({ frozen, preset }) {
   const lightRef = useRef();
   const settings = {
-    sunrise: { color: '#ffd49a', intensity: 2.7, position: [-7, 7.5, 5] },
-    dusk: { color: '#a9bee8', intensity: 1.35, position: [6, 8, -4] },
-    lantern: { color: '#9aa9ce', intensity: 0.48, position: [-6, 8, 2] },
-  }[preset] ?? { color: '#ffd49a', intensity: 2.7, position: [-7, 7.5, 5] };
+    sunrise: { color: '#ffd49a', intensity: 2.7, position: [8, 5, 6] },
+    dusk: { color: '#a9bee8', intensity: 1.35, position: [6, 5, -4] },
+    lantern: { color: '#9aa9ce', intensity: 0.48, position: [-6, 5, 2] },
+  }[preset] ?? { color: '#ffd49a', intensity: 2.7, position: [8, 5, 6] };
   useFrame(({ clock }) => {
     if (!frozen || !lightRef.current) return;
     const time = clock.elapsedTime * 0.08;
@@ -780,7 +690,37 @@ function ResponsiveCamera() {
 }
 
 function GardenContents(props) {
-  const { frozen, rakeStyle, surface, lightingPreset, lanternIntensity } = props;
+  const { frozen, rakeStyle, surface, lightingPreset, lanternIntensity, initializeSandColor } = props;
+  const [woodColor, woodNormal, woodRoughness, sandColor, sandNormal, sandRoughness, stoneColor, stoneNormal, stoneRoughness] = useTexture([
+    '/textures/Wood/WoodFloor043_4K-JPG_Color.jpg',
+    '/textures/Wood/WoodFloor043_4K-JPG_NormalGL.jpg',
+    '/textures/Wood/WoodFloor043_4K-JPG_Roughness.jpg',
+    '/textures/Sand/Ground058_2K-JPG_Color.jpg',
+    '/textures/Sand/Ground058_2K-JPG_NormalGL.jpg',
+    '/textures/Sand/Ground058_2K-JPG_Roughness.jpg',
+    '/textures/Stone/Ground022_2K-JPG_Color.jpg',
+    '/textures/Stone/Ground022_2K-JPG_NormalGL.jpg',
+    '/textures/Stone/Ground022_2K-JPG_Roughness.jpg',
+  ]);
+  const maps = useMemo(() => {
+    const createSet = (color, normal, roughness, repeatX, repeatY) => {
+      color.colorSpace = THREE.SRGBColorSpace;
+      [color, normal, roughness].forEach((texture) => {
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(repeatX, repeatY);
+        texture.anisotropy = 8;
+      });
+      return { color, normal, roughness };
+    };
+    return {
+      wood: createSet(woodColor, woodNormal, woodRoughness, 3, 2),
+      sand: createSet(sandColor, sandNormal, sandRoughness, 2, 2),
+      stone: createSet(stoneColor, stoneNormal, stoneRoughness, 1, 1),
+    };
+  }, [woodColor, woodNormal, woodRoughness, sandColor, sandNormal, sandRoughness, stoneColor, stoneNormal, stoneRoughness]);
+  useEffect(() => {
+    initializeSandColor?.(sandColor.image);
+  }, [sandColor, initializeSandColor]);
   return (
     <>
       <ResponsiveCamera />
@@ -792,9 +732,10 @@ function GardenContents(props) {
         intensity={lightingPreset === 'sunrise' ? 1.15 : lightingPreset === 'dusk' ? 0.7 : 0.35}
       />
       <ambientLight color={lightingPreset === 'dusk' ? '#a9b9dc' : '#f3d9b5'} intensity={lightingPreset === 'sunrise' ? 0.3 : lightingPreset === 'dusk' ? 0.36 : 0.12} />
+      <Environment preset="sunset" environmentIntensity={0.6} />
       <Sunlight frozen={frozen} preset={lightingPreset} />
-      <WoodDeck texture={surface.woodTexture} />
-      <SandboxFrame texture={surface.woodTexture} />
+      <WoodDeck maps={maps.wood} />
+      <SandboxFrame maps={maps.wood} />
       <Physics gravity={[0, -3.2, 0]} timeStep="vary" numSolverIterations={8} numAdditionalFrictionIterations={4} colliders={false}>
         <RigidBody type="fixed" colliders={false} position={[0, -0.1, 0]} userData={{ kind: 'sand' }}>
           <CuboidCollider args={[BOARD_WIDTH / 2, 0.1, BOARD_DEPTH / 2]} friction={1.8} restitution={0.015} userData={{ kind: 'sand' }} />
@@ -805,12 +746,12 @@ function GardenContents(props) {
           <CuboidCollider args={[BOARD_WIDTH / 2, 0.22, 0.15]} position={[0, 0, -BOARD_DEPTH / 2 - 0.12]} friction={1.5} restitution={0.01} />
           <CuboidCollider args={[BOARD_WIDTH / 2, 0.22, 0.15]} position={[0, 0, BOARD_DEPTH / 2 + 0.12]} friction={1.5} restitution={0.01} />
         </RigidBody>
-        <RakeSurface {...props} />
+        <RakeSurface {...props} sandMaps={maps.sand} stoneMaps={maps.stone} />
       </Physics>
       <MossAndGrass />
       <BonsaiTree />
       <TableRakes activeStyle={rakeStyle} />
-      <ContactShadows position={[0, -0.245, 0]} scale={17} opacity={0.48} blur={2.5} far={4} />
+      <ContactShadows position={[0, 0.01, 0]} scale={12} opacity={0.45} blur={1.8} far={2} />
       {lightingPreset === 'lantern' && <LanternLight intensity={lanternIntensity} />}
       {frozen && <Sparkles count={25} scale={[10.8, 2.8, 6.5]} position={[0, 1.5, 0]} size={2} speed={0.15} opacity={0.22} color="#fff2cf" />}
     </>
@@ -845,14 +786,11 @@ export default function GardenScene({
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.NoColorSpace;
     texture.anisotropy = 4;
-    const woodTexture = createWoodTexture();
-    const stoneTexture = createStoneTexture();
     const sandColorTexture = createSandColorTexture();
-    woodTexture.anisotropy = 4;
-    stoneTexture.anisotropy = 4;
-    return { canvas, context, texture, woodTexture, stoneTexture, sandColorTexture };
+    return { canvas, context, texture, sandColorTexture };
   }, []);
   const baseSandRef = useRef(null);
+  const baseSandColorRef = useRef(null);
 
   useEffect(() => {
     const base = document.createElement('canvas');
@@ -860,22 +798,53 @@ export default function GardenScene({
     base.height = TEXTURE_HEIGHT;
     base.getContext('2d').drawImage(surface.canvas, 0, 0);
     baseSandRef.current = base;
+    const colorBase = document.createElement('canvas');
+    colorBase.width = TEXTURE_WIDTH;
+    colorBase.height = TEXTURE_HEIGHT;
+    colorBase.getContext('2d').drawImage(surface.sandColorTexture.image, 0, 0);
+    baseSandColorRef.current = colorBase;
   }, [surface]);
 
   const redraw = useCallback((activeStroke = null) => {
-    const { canvas, context, texture } = surface;
+    const { canvas, context, texture, sandColorTexture } = surface;
+    const colorCanvas = sandColorTexture.image;
+    const colorContext = colorCanvas.getContext('2d');
     if (baseSandRef.current) {
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(baseSandRef.current, 0, 0, canvas.width, canvas.height);
     } else {
       prepareSandCanvas(context, canvas);
     }
+    if (baseSandColorRef.current) {
+      colorContext.clearRect(0, 0, colorCanvas.width, colorCanvas.height);
+      colorContext.drawImage(baseSandColorRef.current, 0, 0, colorCanvas.width, colorCanvas.height);
+    }
     sandFootprintsRef.current.forEach((footprint) => drawSandFootprint(context, footprint));
-    historyRef.current.forEach((stroke) => drawRakeStroke(context, stroke));
-    if (activeStroke) drawRakeStroke(context, activeStroke);
-    // This texture is both the bump and displacement map, so mark it dirty on
-    // every redraw (including each active rake stroke) to refresh both effects.
+    sandFootprintsRef.current.forEach((footprint) => drawSandFootprint(colorContext, footprint));
+    historyRef.current.forEach((stroke) => {
+      drawRakeStroke(context, stroke, 'bump');
+      drawRakeStroke(colorContext, stroke, 'color');
+    });
+    if (activeStroke) {
+      drawRakeStroke(context, activeStroke, 'bump');
+      drawRakeStroke(colorContext, activeStroke, 'color');
+    }
     texture.needsUpdate = true;
+    sandColorTexture.needsUpdate = true;
+  }, [surface]);
+
+  const initializeSandColor = useCallback((image) => {
+    if (!image) return;
+    const colorCanvas = surface.sandColorTexture.image;
+    const colorContext = colorCanvas.getContext('2d');
+    colorContext.clearRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+    colorContext.drawImage(image, 0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+    const colorBase = document.createElement('canvas');
+    colorBase.width = TEXTURE_WIDTH;
+    colorBase.height = TEXTURE_HEIGHT;
+    colorBase.getContext('2d').drawImage(colorCanvas, 0, 0);
+    baseSandColorRef.current = colorBase;
+    surface.sandColorTexture.needsUpdate = true;
   }, [surface]);
 
   const stampSandFootprint = useCallback((x, z, radius) => {
@@ -901,6 +870,11 @@ export default function GardenScene({
       const baseContext = base.getContext('2d');
       baseContext.drawImage(image, 0, 0, base.width, base.height);
       baseSandRef.current = base;
+      const colorBase = document.createElement('canvas');
+      colorBase.width = TEXTURE_WIDTH;
+      colorBase.height = TEXTURE_HEIGHT;
+      colorBase.getContext('2d').drawImage(surface.sandColorTexture.image, 0, 0);
+      baseSandColorRef.current = colorBase;
       redraw();
     };
     image.onerror = (error) => console.error('Could not restore the saved sand texture:', error);
@@ -946,12 +920,22 @@ export default function GardenScene({
         activeStrokeRef.current = null;
         sandFootprintsRef.current = [];
         prepareSandCanvas(surface.context, surface.canvas);
+        const colorCanvas = surface.sandColorTexture.image;
+        const colorContext = colorCanvas.getContext('2d');
+        colorContext.clearRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+        if (baseSandColorRef.current) colorContext.drawImage(baseSandColorRef.current, 0, 0);
         const base = document.createElement('canvas');
         base.width = TEXTURE_WIDTH;
         base.height = TEXTURE_HEIGHT;
         base.getContext('2d').drawImage(surface.canvas, 0, 0);
         baseSandRef.current = base;
+        const colorBase = document.createElement('canvas');
+        colorBase.width = TEXTURE_WIDTH;
+        colorBase.height = TEXTURE_HEIGHT;
+        colorBase.getContext('2d').drawImage(colorCanvas, 0, 0);
+        baseSandColorRef.current = colorBase;
         surface.texture.needsUpdate = true;
+        surface.sandColorTexture.needsUpdate = true;
       },
     };
     sandApiRef.current = api;
@@ -991,6 +975,7 @@ export default function GardenScene({
           activeStrokeRef={activeStrokeRef}
           sandEditedRef={sandEditedRef}
           redraw={redraw}
+          initializeSandColor={initializeSandColor}
           lightingPreset={lightingPreset}
           lanternIntensity={lanternIntensity}
         />
