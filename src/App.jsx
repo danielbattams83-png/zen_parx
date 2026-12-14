@@ -10,6 +10,7 @@ const STARTER_STONES = [
   { id: 'stone-4', x: 2.45, z: 0.5, scale: 0.67, rotation: 0.7, tone: 1 },
   { id: 'stone-5', x: 0.12, z: 1.4, scale: 0.55, rotation: -0.5, tone: 0 },
 ];
+const STACK_TRAY_POSITIONS = [-4.75, -3.4, -2.3, -1.4, -0.65];
 
 function Icon({ name, size = 18 }) {
   const common = {
@@ -70,6 +71,7 @@ export default function App() {
   const [initialSandData, setInitialSandData] = useState(undefined);
   const sandApiRef = useRef(null);
   const audioRef = useRef(null);
+  const stackLayoutReadyRef = useRef(false);
   if (!audioRef.current) audioRef.current = createZenAudio();
 
   useEffect(() => {
@@ -100,6 +102,8 @@ export default function App() {
 
   const resetGarden = () => {
     setStones(STARTER_STONES);
+    stackLayoutReadyRef.current = false;
+    setTool('rake');
     setSelectedStone(null);
     setInitialSandData(undefined);
     setGardenSessionKey(`fresh-${Date.now()}`);
@@ -110,17 +114,24 @@ export default function App() {
 
   const addStone = () => {
     if (frozen) return;
+    if (tool === 'stack' && stones.length >= 6) {
+      showNotice('The stone tray is full.');
+      return;
+    }
     const next = stones.length + 1;
     const angle = next * 2.399;
     const radius = Math.min(0.7 + next * 0.27, 3.25);
+    const stacking = tool === 'stack';
+    const scale = stacking ? 0.43 : 0.62 + (next % 4) * 0.13;
     const stone = {
       id: `stone-${Date.now()}`,
-      x: Math.cos(angle) * radius,
-      y: 0.31 * (0.62 + (next % 4) * 0.13),
-      z: Math.sin(angle) * radius * 0.6,
-      scale: 0.62 + (next % 4) * 0.13,
+      x: stacking ? STACK_TRAY_POSITIONS[Math.min(stones.length - 1, STACK_TRAY_POSITIONS.length - 1)] : Math.cos(angle) * radius,
+      y: (stacking ? 0.39 : 0.31) * scale,
+      z: stacking ? 0 : Math.sin(angle) * radius * 0.6,
+      scale,
       rotation: angle,
       tone: next % 3,
+      stackRole: stacking ? 'tray' : undefined,
     };
     setStones((current) => [...current, stone]);
     setSelectedStone(stone.id);
@@ -160,6 +171,8 @@ export default function App() {
 
   const openScene = (scene) => {
     setStones(scene.stones ?? STARTER_STONES);
+    stackLayoutReadyRef.current = Boolean(scene.stones?.some((stone) => stone.stackRole));
+    setTool('rake');
     setInitialSandData(scene.sandData);
     setLightingPreset(scene.lightingPreset ?? 'sunrise');
     setGardenSessionKey(`${scene.id}-${Date.now()}`);
@@ -202,6 +215,36 @@ export default function App() {
   const onRakeSound = useCallback((speed) => audioRef.current?.scrape(speed), []);
   const onStoneImpact = useCallback(() => audioRef.current?.clink(0.7), []);
   const enterTool = (nextTool) => {
+    if (nextTool === 'stack' && !stackLayoutReadyRef.current) {
+      stackLayoutReadyRef.current = true;
+      setStones((current) => {
+        if (!current.length) return current;
+        const baseId = [...current].sort((a, b) => b.scale - a.scale)[0].id;
+        let trayIndex = 0;
+        return current.map((stone) => {
+          const isBase = stone.id === baseId;
+          const trayPosition = trayIndex;
+          if (!isBase) trayIndex += 1;
+          return {
+            ...stone,
+            x: isBase ? 1.3 : STACK_TRAY_POSITIONS[Math.min(trayPosition, STACK_TRAY_POSITIONS.length - 1)],
+            y: isBase ? 0.31 * stone.scale : 0.39 * stone.scale,
+            z: 0,
+            rotation: 0,
+            quaternion: undefined,
+            stackRole: isBase ? 'base' : 'tray',
+          };
+        });
+      });
+    } else if (nextTool === 'stack') {
+      setStones((current) => current.map((stone) => stone.stackRole === 'tray'
+        ? { ...stone, y: 0.39 * stone.scale, z: 0 }
+        : stone));
+    } else if (tool === 'stack') {
+      setStones((current) => current.map((stone) => stone.stackRole === 'tray'
+        ? { ...stone, y: 0.31 * stone.scale }
+        : stone));
+    }
     setTool(nextTool);
     setFrozen(false);
     setStudioMenuOpen(false);
@@ -252,7 +295,8 @@ export default function App() {
             <div className="studio-menu" role="menu" aria-label="Zen Studio">
               <p className="studio-menu-title">Zen Studio</p>
               <button type="button" role="menuitem" onClick={() => enterTool('rake')}><Icon name="rake" size={16} />Rake garden</button>
-              <button type="button" role="menuitem" onClick={() => enterTool('move')}><Icon name="move" size={16} />Stack stones</button>
+              <button type="button" role="menuitem" onClick={() => enterTool('move')}><Icon name="move" size={16} />Move stones</button>
+              <button type="button" role="menuitem" onClick={() => enterTool('stack')}><Icon name="move" size={16} />Stack stones</button>
               <button type="button" role="menuitem" onClick={() => { setFrozen(true); setStudioMenuOpen(false); setSelectedStone(null); }}><Icon name="lock" size={16} />Freeze / wallpaper mode</button>
               <button type="button" role="menuitem" onClick={openGallery}><Icon name="gallery" size={16} />Gallery</button>
               <label className="studio-light-label" htmlFor="lighting-preset"><span>Lighting</span>
@@ -269,19 +313,32 @@ export default function App() {
               </div>
             </div>
           )}
-          <button className="header-reset flex items-center gap-2 rounded-full px-3 py-2 text-[11px] text-[#73776d] transition hover:bg-white/60 hover:text-[#374b3d]" type="button" onClick={resetGarden}>
-            <Icon name="reset" size={15} /><span>Start over</span>
-          </button>
+          {tool === 'stack' ? (
+            <button className="header-reset flex items-center gap-2 rounded-full px-2 py-2 text-[11px] text-[#405748] transition hover:bg-white/60 sm:px-3" type="button" onClick={() => enterTool('rake')}>
+              <Icon name="leaf" size={15} /><span>Return to Garden</span>
+            </button>
+          ) : (
+            <button className="header-reset flex items-center gap-2 rounded-full px-3 py-2 text-[11px] text-[#73776d] transition hover:bg-white/60 hover:text-[#374b3d]" type="button" onClick={resetGarden}>
+              <Icon name="reset" size={15} /><span>Start over</span>
+            </button>
+          )}
         </header>
 
         <div className="pointer-events-none mt-auto flex justify-center px-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-7">
           <section className="garden-toolbar pointer-events-auto flex w-full max-w-[670px] flex-col gap-3 rounded-[22px] border border-white/60 px-3 py-3.5 shadow-[0_12px_42px_rgba(54,48,35,.12)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4" aria-label="Garden tools">
             <div className="flex items-center gap-1 rounded-full bg-[#e7e4da]/65 p-1" role="group" aria-label="Choose garden tool">
               <ModeButton active={tool === 'rake'} icon="rake" onClick={() => enterTool('rake')}><span className="hidden sm:inline">Rake garden</span><span className="sm:hidden">Rake</span></ModeButton>
-              <ModeButton active={tool === 'move'} icon="move" onClick={() => enterTool('move')}><span className="hidden sm:inline">Stack stones</span><span className="sm:hidden">Stack</span></ModeButton>
+              <ModeButton active={tool === 'move'} icon="move" onClick={() => enterTool('move')}><span className="hidden sm:inline">Move stones</span><span className="sm:hidden">Move</span></ModeButton>
+              <ModeButton active={tool === 'stack'} icon="move" onClick={() => enterTool('stack')}><span className="hidden sm:inline">Stack stones</span><span className="sm:hidden">Stack</span></ModeButton>
             </div>
 
             <div className="flex items-center justify-between gap-3 sm:justify-start">
+              {tool === 'stack' ? (
+                <>
+                  <span className="text-[11px] text-[#74776d]">Drag a tray stone to balance your cairn</span>
+                  <button className="toolbar-action" type="button" onClick={addStone} aria-label="Add a stone to the tray"><Icon name="plus" size={16} /><span className="hidden sm:inline">Stone</span></button>
+                </>
+              ) : <>
               <label className="flex items-center gap-2 text-[11px] text-[#74776d]" htmlFor="rake-style">
                 <span className="hidden sm:inline"><Icon name="rake" size={14} /></span>
                 <span className="rake-name">Rake</span>
@@ -301,13 +358,14 @@ export default function App() {
               </label>
 
               <span className="h-6 w-px bg-[#d6d3c8]" />
-              {tool === 'move' && <button className="toolbar-action" type="button" onClick={addStone} aria-label="Add a stone"><Icon name="plus" size={16} /><span className="hidden sm:inline">Stone</span></button>}
+              {tool !== 'rake' && <button className="toolbar-action" type="button" onClick={addStone} aria-label="Add a stone"><Icon name="plus" size={16} /><span className="hidden sm:inline">Stone</span></button>}
               <button className="toolbar-action" type="button" onClick={smoothSand} disabled={frozen} aria-label="Smooth sand">
                 <Icon name="reset" size={15} /><span className="action-label hidden sm:inline">Smooth sand</span><span className="action-label sm:hidden">Smooth</span>
               </button>
               <button className="freeze-action" type="button" onClick={toggleFreeze} aria-label="Freeze / wallpaper mode" aria-pressed={frozen}>
                 <Icon name="lock" size={15} /><span>Freeze</span>
               </button>
+              </>}
             </div>
           </section>
         </div>

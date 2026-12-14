@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, RoundedBox, Sparkles, useGLTF, useTexture } from '@react-three/drei';
-import { CuboidCollider, Physics, RigidBody, useRapier } from '@react-three/rapier';
+import { CuboidCollider, Physics, RigidBody, RoundCuboidCollider, useRapier } from '@react-three/rapier';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -17,6 +17,7 @@ const RAKE_PROFILES = {
   leveler: { prongs: 1, gap: 0, lineWidth: 44 },
 };
 const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const STACK_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 
 function prepareSandCanvas(context, canvas) {
   context.fillStyle = '#808080';
@@ -179,14 +180,38 @@ function toTexturePoint(uv) {
   };
 }
 
-function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, frozen, onSettle, onSandImpact, onStoneImpact }) {
+function keepStoneApart(x, z, y, stone, otherStones) {
+  let nextX = x;
+  let nextZ = z;
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const other of otherStones) {
+      const otherY = other.y ?? 0.31 * other.scale;
+      if (Math.abs(y - otherY) > (stone.scale + other.scale) * 0.34) continue;
+      const dx = nextX - other.x;
+      const dz = nextZ - other.z;
+      const distance = Math.hypot(dx, dz);
+      const minimum = (stone.scale + other.scale) * 0.62;
+      if (distance >= minimum) continue;
+      const directionX = distance > 0.001 ? dx / distance : 1;
+      const directionZ = distance > 0.001 ? dz / distance : 0;
+      nextX = other.x + directionX * minimum;
+      nextZ = other.z + directionZ * minimum;
+    }
+    nextX = THREE.MathUtils.clamp(nextX, -BOARD_WIDTH / 2 + 0.65 * stone.scale, BOARD_WIDTH / 2 - 0.65 * stone.scale);
+    nextZ = THREE.MathUtils.clamp(nextZ, -BOARD_DEPTH / 2 + 0.5 * stone.scale, BOARD_DEPTH / 2 - 0.5 * stone.scale);
+  }
+  return { x: nextX, z: nextZ };
+}
+
+function StoneBody({ stone, otherStones, stoneMaps, selectedStone, setSelectedStone, tool, frozen, onSettle, onSandImpact, onStoneImpact }) {
   const bodyRef = useRef(null);
+  const colliderRef = useRef(null);
+  const indicatorRef = useRef(null);
   const draggingRef = useRef(false);
   const targetRef = useRef(new THREE.Vector3());
+  const smoothPositionRef = useRef(new THREE.Vector3());
   const offsetRef = useRef(new THREE.Vector3());
-  const previousTargetRef = useRef(new THREE.Vector3());
-  const releaseVelocityRef = useRef(new THREE.Vector3());
-  const lastMoveTimeRef = useRef(0);
+  const stacking = tool === 'stack';
   const { rapier } = useRapier();
   const scale = stone.scale;
   const position = [stone.x, stone.y ?? 0.31 * scale, stone.z];
@@ -208,30 +233,52 @@ function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, fr
     });
   };
 
-  useFrame(() => {
-    if (draggingRef.current && bodyRef.current) {
-      bodyRef.current.setNextKinematicTranslation(targetRef.current);
-    }
+  useEffect(() => {
+    if (!bodyRef.current || draggingRef.current) return;
+    bodyRef.current.setBodyType(stacking ? rapier.RigidBodyType.Dynamic : rapier.RigidBodyType.KinematicPositionBased, true);
+    bodyRef.current.setGravityScale(stacking ? 0.2 : 0, true);
+    bodyRef.current.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    bodyRef.current.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    colliderRef.current?.setSensor(false);
+  }, [stacking, rapier]);
+
+  useEffect(() => {
+    if (!bodyRef.current) return;
+    bodyRef.current.setTranslation({ x: position[0], y: position[1], z: position[2] }, true);
+    const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(...initialRotation));
+    bodyRef.current.setRotation(rotation, true);
+  }, [stone.x, stone.y, stone.z, stone.rotation, stone.quaternion?.x, stone.quaternion?.y, stone.quaternion?.z, stone.quaternion?.w]);
+
+  useFrame((_, delta) => {
+    if (indicatorRef.current) indicatorRef.current.visible = draggingRef.current && stacking;
+    if (!draggingRef.current || !bodyRef.current) return;
+    const alpha = 1 - Math.exp(-22 * Math.min(delta, 0.05));
+    smoothPositionRef.current.lerp(targetRef.current, alpha);
+    bodyRef.current.setNextKinematicTranslation(smoothPositionRef.current);
   });
 
   const pickUp = (event) => {
-    if (frozen || tool !== 'move' || !bodyRef.current) {
+    if (frozen || (tool !== 'move' && tool !== 'stack') || !bodyRef.current) {
       if (tool === 'rake') event.stopPropagation();
       return;
     }
     event.stopPropagation();
-    const groundPoint = new THREE.Vector3();
-    if (!event.ray.intersectPlane(GROUND_PLANE, groundPoint)) return;
+    const pointerPoint = new THREE.Vector3();
+    if (!event.ray.intersectPlane(stacking ? STACK_PLANE : GROUND_PLANE, pointerPoint)) return;
     const current = bodyRef.current.translation();
-    offsetRef.current.set(current.x - groundPoint.x, 0, current.z - groundPoint.z);
-    targetRef.current.set(current.x, Math.max(current.y + 0.26, 0.6), current.z);
-    previousTargetRef.current.copy(targetRef.current);
-    releaseVelocityRef.current.set(0, 0, 0);
-    lastMoveTimeRef.current = event.nativeEvent.timeStamp;
+    if (stacking) offsetRef.current.set(current.x - pointerPoint.x, current.y - pointerPoint.y, 0);
+    else offsetRef.current.set(current.x - pointerPoint.x, 0, current.z - pointerPoint.z);
+    targetRef.current.set(current.x, stacking ? current.y : 0.31 * scale, stacking ? 0 : current.z);
+    smoothPositionRef.current.copy(targetRef.current);
     draggingRef.current = true;
     bodyRef.current.setLinvel({ x: 0, y: 0, z: 0 }, true);
     bodyRef.current.setAngvel({ x: 0, y: 0, z: 0 }, true);
     bodyRef.current.setBodyType(rapier.RigidBodyType.KinematicPositionBased, true);
+    bodyRef.current.setGravityScale(0, true);
+    colliderRef.current?.setSensor(true);
+    if (!stacking) {
+      bodyRef.current.setRotation(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, stone.rotation ?? 0, 0)), true);
+    }
     setSelectedStone(stone.id);
     if (event.nativeEvent.isTrusted) {
       try { event.target.setPointerCapture(event.pointerId); } catch { /* Some embedded browsers do not expose pointer capture. */ }
@@ -244,22 +291,24 @@ function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, fr
       return;
     }
     event.stopPropagation();
-    const groundPoint = new THREE.Vector3();
-    if (!event.ray.intersectPlane(GROUND_PLANE, groundPoint)) return;
-    const now = event.nativeEvent.timeStamp;
-    const dt = THREE.MathUtils.clamp((now - lastMoveTimeRef.current) / 1000, 0.008, 0.12);
-    targetRef.current.set(
-      THREE.MathUtils.clamp(groundPoint.x + offsetRef.current.x, -5.15, 5.15),
-      targetRef.current.y,
-      THREE.MathUtils.clamp(groundPoint.z + offsetRef.current.z, -2.95, 2.95),
-    );
-    releaseVelocityRef.current.set(
-      THREE.MathUtils.clamp((targetRef.current.x - previousTargetRef.current.x) / dt * 0.08, -1.1, 1.1),
-      -0.12,
-      THREE.MathUtils.clamp((targetRef.current.z - previousTargetRef.current.z) / dt * 0.08, -1.1, 1.1),
-    );
-    previousTargetRef.current.copy(targetRef.current);
-    lastMoveTimeRef.current = now;
+    const pointerPoint = new THREE.Vector3();
+    if (!event.ray.intersectPlane(stacking ? STACK_PLANE : GROUND_PLANE, pointerPoint)) return;
+    if (stacking) {
+      targetRef.current.set(
+        THREE.MathUtils.clamp(pointerPoint.x + offsetRef.current.x, -5.15, 5.15),
+        THREE.MathUtils.clamp(pointerPoint.y + offsetRef.current.y, 0.31 * scale, 5.5),
+        0,
+      );
+    } else {
+      const separated = keepStoneApart(
+        pointerPoint.x + offsetRef.current.x,
+        pointerPoint.z + offsetRef.current.z,
+        0.31 * scale,
+        stone,
+        otherStones,
+      );
+      targetRef.current.set(separated.x, 0.31 * scale, separated.z);
+    }
   };
 
   const drop = (event) => {
@@ -267,10 +316,19 @@ function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, fr
     event.stopPropagation();
     draggingRef.current = false;
     bodyRef.current.setTranslation(targetRef.current, true);
-    bodyRef.current.setBodyType(rapier.RigidBodyType.Dynamic, true);
-    bodyRef.current.setLinvel(releaseVelocityRef.current, true);
+    colliderRef.current?.setSensor(false);
+    bodyRef.current.setBodyType(stacking ? rapier.RigidBodyType.Dynamic : rapier.RigidBodyType.KinematicPositionBased, true);
+    bodyRef.current.setGravityScale(stacking ? 0.2 : 0, true);
+    bodyRef.current.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    bodyRef.current.setAngvel({ x: 0, y: 0, z: stacking ? (Math.random() - 0.5) * 0.12 : 0 }, true);
     bodyRef.current.wakeUp();
-    onSettle(stone.id, { x: targetRef.current.x, y: targetRef.current.y, z: targetRef.current.z });
+    onSettle(stone.id, {
+      x: targetRef.current.x,
+      y: targetRef.current.y,
+      z: targetRef.current.z,
+      stackRole: stacking ? (stone.stackRole === 'base' ? 'base' : 'stacked') : 'garden',
+    });
+    if (!stacking) onSandImpact(targetRef.current.x, targetRef.current.z, 0.36 * scale);
     if (event.nativeEvent.isTrusted) {
       try { event.target.releasePointerCapture(event.pointerId); } catch { /* Capture may already be released. */ }
     }
@@ -278,11 +336,12 @@ function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, fr
   };
 
   const collision = ({ other }) => {
+    if (draggingRef.current) return;
     const otherData = other.rigidBodyObject?.userData ?? other.colliderObject?.userData ?? other.rigidBody?.userData ?? {};
-    if (otherData.kind === 'sand') {
+    if (otherData.kind === 'sand' && stacking) {
       const p = bodyRef.current?.translation();
       if (p) onSandImpact(p.x, p.z, 0.36 * scale);
-    } else if (otherData.kind === 'stone') {
+    } else if (otherData.kind === 'stone' && stacking) {
       onStoneImpact();
     }
   };
@@ -290,20 +349,20 @@ function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, fr
   return (
     <RigidBody
       ref={bodyRef}
-      type="dynamic"
+      type={stacking ? 'dynamic' : 'kinematicPosition'}
       colliders={false}
       position={position}
       rotation={initialRotation}
-      linearDamping={0.45}
-      angularDamping={1.65}
-      gravityScale={1}
+      linearDamping={stacking ? 4.5 : 0}
+      angularDamping={stacking ? 4.5 : 0}
+      gravityScale={stacking ? 0.2 : 0}
       canSleep
       ccd
       userData={{ kind: 'stone', id: stone.id }}
       onCollisionEnter={collision}
       onSleep={saveTransform}
     >
-      <CuboidCollider args={[0.58 * scale, 0.3 * scale, 0.43 * scale]} friction={1.8} restitution={0.015} />
+      <RoundCuboidCollider ref={colliderRef} args={[0.58 * scale, 0.3 * scale, 0.43 * scale, 0.06 * scale]} friction={1.3} restitution={0} />
       <mesh
         castShadow
         receiveShadow
@@ -324,6 +383,10 @@ function StoneBody({ stone, stoneMaps, selectedStone, setSelectedStone, tool, fr
           emissive={selectedStone === stone.id ? '#293a2d' : '#000000'}
           emissiveIntensity={selectedStone === stone.id ? 0.18 : 0}
         />
+      </mesh>
+      <mesh ref={indicatorRef} position={[0, -0.34 * scale, 0]} renderOrder={3} raycast={() => null}>
+        <planeGeometry args={[1.2 * scale, 0.11 * scale]} />
+        <meshBasicMaterial color="#fff1c9" transparent opacity={0.32} depthWrite={false} />
       </mesh>
     </RigidBody>
   );
@@ -459,6 +522,7 @@ function RakeSurface({ stones, setStones, tool, rakeStyle, frozen, selectedStone
         <StoneBody
           key={stone.id}
           stone={stone}
+          otherStones={stones.filter((other) => other.id !== stone.id)}
           stoneMaps={stoneMaps}
           selectedStone={selectedStone}
           setSelectedStone={setSelectedStone}
@@ -563,6 +627,24 @@ function SandboxFrame({ maps }) {
         </group>
       )))}
     </group>
+  );
+}
+
+function StackTray({ maps }) {
+  return (
+    <RigidBody type="fixed" colliders={false} position={[-3, 0, 0]} userData={{ kind: 'tray' }}>
+      <CuboidCollider args={[2.75, 0.02, 0.62]} position={[0, 0.02, 0]} friction={1.3} restitution={0} />
+      <mesh position={[0, 0.02, 0]} castShadow receiveShadow raycast={() => null}>
+        <boxGeometry args={[5.5, 0.04, 1.24]} />
+        <meshStandardMaterial map={maps.color} normalMap={maps.normal} roughnessMap={maps.roughness} roughness={1} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[0, 0.1, side * 0.59]} castShadow receiveShadow raycast={() => null}>
+          <boxGeometry args={[5.5, 0.14, 0.06]} />
+          <meshStandardMaterial map={maps.color} normalMap={maps.normal} roughnessMap={maps.roughness} roughness={1} />
+        </mesh>
+      ))}
+    </RigidBody>
   );
 }
 
@@ -677,30 +759,47 @@ function LanternLight({ intensity }) {
   );
 }
 
-function ResponsiveCamera() {
+function ResponsiveCamera({ tool }) {
   const { camera, size } = useThree();
+  const positionTargetRef = useRef(new THREE.Vector3(0, 14, 8.5));
+  const lookTargetRef = useRef(new THREE.Vector3(0, 0, 0));
+  const currentLookRef = useRef(new THREE.Vector3(0, 0, 0));
+
   useEffect(() => {
     const isNarrow = size.width < 600;
-    camera.position.set(0, isNarrow ? 30 : 14, isNarrow ? 19.2 : 8.5);
-    camera.fov = size.width < 600 ? 44 : 36;
-    camera.lookAt(0, 0, 0);
+    if (tool === 'stack') {
+      positionTargetRef.current.set(-1.7, isNarrow ? 5.9 : 4.5, isNarrow ? 27.5 : 15);
+      lookTargetRef.current.set(-1.7, 1.8, 0);
+      camera.fov = isNarrow ? 42 : 36;
+    } else {
+      positionTargetRef.current.set(0, isNarrow ? 30 : 14, isNarrow ? 19.2 : 8.5);
+      lookTargetRef.current.set(0, 0, 0);
+      camera.fov = isNarrow ? 44 : 36;
+    }
     camera.updateProjectionMatrix();
-  }, [camera, size.width]);
+  }, [camera, size.width, tool]);
+
+  useFrame((_, delta) => {
+    const alpha = 1 - Math.exp(-3.8 * Math.min(delta, 0.05));
+    camera.position.lerp(positionTargetRef.current, alpha);
+    currentLookRef.current.lerp(lookTargetRef.current, alpha);
+    camera.lookAt(currentLookRef.current);
+  });
   return null;
 }
 
 function GardenContents(props) {
   const { frozen, rakeStyle, surface, lightingPreset, lanternIntensity, initializeSandColor } = props;
   const [woodColor, woodNormal, woodRoughness, sandColor, sandNormal, sandRoughness, stoneColor, stoneNormal, stoneRoughness] = useTexture([
-    '/textures/Wood/WoodFloor043_4K-JPG_Color.jpg',
-    '/textures/Wood/WoodFloor043_4K-JPG_NormalGL.jpg',
-    '/textures/Wood/WoodFloor043_4K-JPG_Roughness.jpg',
-    '/textures/Sand/Ground058_2K-JPG_Color.jpg',
-    '/textures/Sand/Ground058_2K-JPG_NormalGL.jpg',
-    '/textures/Sand/Ground058_2K-JPG_Roughness.jpg',
-    '/textures/Stone/Ground022_2K-JPG_Color.jpg',
-    '/textures/Stone/Ground022_2K-JPG_NormalGL.jpg',
-    '/textures/Stone/Ground022_2K-JPG_Roughness.jpg',
+    '/textures/Wood/WoodFloor043_4K-JPG_Color.webp',
+    '/textures/Wood/WoodFloor043_4K-JPG_NormalGL.webp',
+    '/textures/Wood/WoodFloor043_4K-JPG_Roughness.webp',
+    '/textures/Sand/Ground058_2K-JPG_Color.webp',
+    '/textures/Sand/Ground058_2K-JPG_NormalGL.webp',
+    '/textures/Sand/Ground058_2K-JPG_Roughness.webp',
+    '/textures/Stone/Ground022_2K-JPG_Color.webp',
+    '/textures/Stone/Ground022_2K-JPG_NormalGL.webp',
+    '/textures/Stone/Ground022_2K-JPG_Roughness.webp',
   ]);
   const maps = useMemo(() => {
     const createSet = (color, normal, roughness, repeatX, repeatY) => {
@@ -723,7 +822,7 @@ function GardenContents(props) {
   }, [sandColor, initializeSandColor]);
   return (
     <>
-      <ResponsiveCamera />
+      <ResponsiveCamera tool={props.tool} />
       <color attach="background" args={[lightingPreset === 'sunrise' ? '#6d5a48' : lightingPreset === 'dusk' ? '#454c5a' : '#27252a']} />
       <fog attach="fog" args={[lightingPreset === 'sunrise' ? '#6d5a48' : lightingPreset === 'dusk' ? '#454c5a' : '#27252a', 24, 52]} />
       <hemisphereLight
@@ -746,6 +845,7 @@ function GardenContents(props) {
           <CuboidCollider args={[BOARD_WIDTH / 2, 0.22, 0.15]} position={[0, 0, -BOARD_DEPTH / 2 - 0.12]} friction={1.5} restitution={0.01} />
           <CuboidCollider args={[BOARD_WIDTH / 2, 0.22, 0.15]} position={[0, 0, BOARD_DEPTH / 2 + 0.12]} friction={1.5} restitution={0.01} />
         </RigidBody>
+        {props.tool === 'stack' && <StackTray maps={maps.wood} />}
         <RakeSurface {...props} sandMaps={maps.sand} stoneMaps={maps.stone} />
       </Physics>
       <MossAndGrass />
